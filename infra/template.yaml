@@ -1,0 +1,139 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Dining Concierge serverless stack.
+
+Parameters:
+  StageName:
+    Type: String
+    Default: dev
+  LexBotId:
+    Type: String
+  LexBotAliasId:
+    Type: String
+  LexLocaleId:
+    Type: String
+    Default: en_US
+  SesSourceEmail:
+    Type: String
+  OpenSearchEndpoint:
+    Type: String
+  OpenSearchIndex:
+    Type: String
+    Default: restaurants
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 30
+    MemorySize: 256
+
+Resources:
+  DiningRequestsQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: dining-requests-q1
+      VisibilityTimeout: 120
+
+  YelpRestaurantsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: yelp-restaurants
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: BusinessID
+          AttributeType: S
+      KeySchema:
+        - AttributeName: BusinessID
+          KeyType: HASH
+
+  Lf0ChatProxyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: lf0-chat-proxy
+      CodeUri: ../lambdas
+      Handler: lf0_chat_proxy.handler
+      Environment:
+        Variables:
+          AWS_REGION: !Ref AWS::Region
+          LEX_BOT_ID: !Ref LexBotId
+          LEX_BOT_ALIAS_ID: !Ref LexBotAliasId
+          LEX_LOCALE_ID: !Ref LexLocaleId
+          ENABLE_LEX: "true"
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - lex:RecognizeText
+              Resource: "*"
+      Events:
+        ChatApi:
+          Type: Api
+          Properties:
+            Path: /chatbot
+            Method: post
+            RestApiId: !Ref ChatApi
+
+  Lf1LexHookFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: lf1-lex-hook
+      CodeUri: ../lambdas
+      Handler: lf1_lex_hook.handler
+      Environment:
+        Variables:
+          AWS_REGION: !Ref AWS::Region
+          SQS_QUEUE_URL: !Ref DiningRequestsQueue
+      Policies:
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt DiningRequestsQueue.QueueName
+
+  Lf2QueueWorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: lf2-queue-worker
+      CodeUri: ../lambdas
+      Handler: lf2_queue_worker.handler
+      Timeout: 60
+      Environment:
+        Variables:
+          AWS_REGION: !Ref AWS::Region
+          SQS_QUEUE_URL: !Ref DiningRequestsQueue
+          DDB_TABLE_NAME: !Ref YelpRestaurantsTable
+          OPENSEARCH_ENDPOINT: !Ref OpenSearchEndpoint
+          OPENSEARCH_INDEX: !Ref OpenSearchIndex
+          SES_SOURCE_EMAIL: !Ref SesSourceEmail
+      Policies:
+        - SQSPollerPolicy:
+            QueueName: !GetAtt DiningRequestsQueue.QueueName
+        - DynamoDBReadPolicy:
+            TableName: !Ref YelpRestaurantsTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - ses:SendEmail
+                - ses:SendRawEmail
+              Resource: "*"
+      Events:
+        EveryMinuteSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 minute)
+            Name: lf2-every-minute
+            Enabled: true
+
+  ChatApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: dining-concierge-api
+      StageName: !Ref StageName
+      DefinitionBody:
+        Fn::Transform:
+          Name: AWS::Include
+          Parameters:
+            Location: ./swagger.yaml
+
+Outputs:
+  ApiUrl:
+    Value: !Sub "https://${ChatApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}/chatbot"
+  SqsUrl:
+    Value: !Ref DiningRequestsQueue

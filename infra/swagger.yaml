@@ -1,0 +1,110 @@
+swagger: "2.0"
+info:
+  title: AI Customer Service API
+  description: AI Customer Service application for Dining Concierge chatbot.
+  version: 1.0.0
+schemes:
+  - https
+basePath: /v1
+produces:
+  - application/json
+paths:
+  /chatbot:
+    options:
+      summary: CORS support
+      consumes:
+        - application/json
+      produces:
+        - application/json
+      responses:
+        "200":
+          description: Default CORS response
+          headers:
+            Access-Control-Allow-Origin:
+              type: string
+            Access-Control-Allow-Methods:
+              type: string
+            Access-Control-Allow-Headers:
+              type: string
+      x-amazon-apigateway-integration:
+        type: mock
+        requestTemplates:
+          application/json: '{"statusCode": 200}'
+        responses:
+          default:
+            statusCode: "200"
+            responseParameters:
+              method.response.header.Access-Control-Allow-Methods: "'OPTIONS,POST'"
+              method.response.header.Access-Control-Allow-Headers: "'Content-Type,Authorization'"
+              method.response.header.Access-Control-Allow-Origin: "'*'"
+    post:
+      summary: Dining Concierge chat endpoint
+      operationId: sendMessage
+      consumes:
+        - application/json
+      produces:
+        - application/json
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: "#/definitions/BotRequest"
+      responses:
+        "200":
+          description: Chatbot response
+          schema:
+            $ref: "#/definitions/BotResponse"
+          headers:
+            Access-Control-Allow-Origin:
+              type: string
+        "400":
+          description: Bad request
+          schema:
+            $ref: "#/definitions/Error"
+        "500":
+          description: Internal error
+          schema:
+            $ref: "#/definitions/Error"
+definitions:
+  BotRequest:
+    type: object
+    properties:
+      sessionId:
+        type: string
+      messages:
+        type: array
+        items:
+          $ref: "#/definitions/Message"
+  BotResponse:
+    type: object
+    properties:
+      messages:
+        type: array
+        items:
+          $ref: "#/definitions/Message"
+  Message:
+    type: object
+    properties:
+      type:
+        type: string
+      unstructured:
+        $ref: "#/definitions/UnstructuredMessage"
+  UnstructuredMessage:
+    type: object
+    properties:
+      id:
+        type: string
+      text:
+        type: string
+      timestamp:
+        type: string
+        format: date-time
+  Error:
+    type: object
+    properties:
+      code:
+        type: integer
+        format: int32
+      message:
+        type: string
